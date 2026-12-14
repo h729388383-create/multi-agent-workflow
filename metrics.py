@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 
 from agents import AgentResult
 
@@ -10,51 +10,48 @@ class WorkflowMetrics:
     total_elapsed_seconds: float
     total_input_chars: int
     total_output_chars: int
-    estimated_tokens: int
-    estimated_cost_usd: float
-    pass_rate: float
+    input_tokens: Optional[int]
+    output_tokens: Optional[int]
+    estimated_cost_usd: Optional[float]
 
 
-def estimate_tokens(text_length: int) -> int:
-    """
-    Rough token estimation for demo purposes.
-    In mixed Chinese and English scenarios, this uses 1 token ≈ 2 characters.
-    """
-    return max(1, text_length // 2)
+def estimate_cost(result: AgentResult) -> Optional[float]:
+    """Standard text pricing only. See https://developers.openai.com/api/docs/models/gpt-6.3-astra"""
+    if result.mock:
+        return 0.0
+    if not (result.model == "gpt-6.3-astra" or result.model.startswith("gpt-6.3-astra-")):
+        return None
+    if result.input_tokens is None or result.output_tokens is None:
+        return None
+    rates = (16, 0.80, 60) if result.input_tokens > 272_000 else (8, 0.40, 40)
+    uncached = result.input_tokens - result.cached_tokens
+    return (uncached * rates[0] + result.cached_tokens * rates[1] + result.output_tokens * rates[2]) / 1e6
 
 
 def calculate_metrics(results: List[AgentResult]) -> WorkflowMetrics:
-    total_elapsed = sum(r.elapsed_seconds for r in results)
-    total_input_chars = sum(r.input_chars for r in results)
-    total_output_chars = sum(r.output_chars for r in results)
-    estimated_tokens = estimate_tokens(total_input_chars + total_output_chars)
-
-    # Demo cost estimate only. Real cost depends on the selected model pricing.
-    estimated_cost_usd = estimated_tokens / 1_000_000 * 0.6
-
-    passed = sum(1 for r in results if len(r.content.strip()) > 50)
-    pass_rate = passed / len(results) if results else 0
-
+    costs = [estimate_cost(r) for r in results]
     return WorkflowMetrics(
         total_agents=len(results),
-        total_elapsed_seconds=total_elapsed,
-        total_input_chars=total_input_chars,
-        total_output_chars=total_output_chars,
-        estimated_tokens=estimated_tokens,
-        estimated_cost_usd=estimated_cost_usd,
-        pass_rate=pass_rate,
+        total_elapsed_seconds=sum(r.elapsed_seconds for r in results),
+        total_input_chars=sum(r.input_chars for r in results),
+        total_output_chars=sum(r.output_chars for r in results),
+        input_tokens=sum(r.input_tokens for r in results) if all(r.input_tokens is not None for r in results) else None,
+        output_tokens=sum(r.output_tokens for r in results) if all(r.output_tokens is not None for r in results) else None,
+        estimated_cost_usd=sum(costs) if None not in costs else None,
     )
 
 
 def format_metrics(metrics: WorkflowMetrics) -> str:
+    cost = metrics.estimated_cost_usd
+    price = "N/A" if cost is None else f"${cost:.6f}"
     return f"""
 # Workflow Metrics
 
-- Total Agents: {metrics.total_agents}
-- Total Runtime: {metrics.total_elapsed_seconds:.2f} seconds
+- Recorded responses: {metrics.total_agents}
+- Agent time: {metrics.total_elapsed_seconds:.2f} seconds
 - Total Input Characters: {metrics.total_input_chars}
 - Total Output Characters: {metrics.total_output_chars}
-- Estimated Tokens: {metrics.estimated_tokens}
-- Estimated Cost: ${metrics.estimated_cost_usd:.6f}
-- Agent Pass Rate: {metrics.pass_rate * 100:.2f}%
+- Input Tokens: {metrics.input_tokens if metrics.input_tokens is not None else 'N/A'}
+- Output Tokens: {metrics.output_tokens if metrics.output_tokens is not None else 'N/A'}
+- Estimated Cost (recorded responses, standard text rates): {price}
 """
