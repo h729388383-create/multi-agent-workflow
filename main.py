@@ -1,15 +1,19 @@
 import argparse
 import os
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
 from dotenv import load_dotenv
+from openai import OpenAI
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 from agents import (
+    DEFAULT_MODEL,
+    resolve_model,
     AgentResult,
     PlannerAgent,
     ResearcherAgent,
@@ -38,6 +42,7 @@ def save_output(task: str, results: List[AgentResult], metrics_text: str) -> str
 
     for result in results:
         lines.append(f"\n\n## {result.agent_name}\n")
+        lines.append(f"- Model: {result.model}")
         lines.append(f"- Runtime: {result.elapsed_seconds:.2f}s")
         lines.append(f"- Input Characters: {result.input_chars}")
         lines.append(f"- Output Characters: {result.output_chars}")
@@ -82,25 +87,22 @@ def print_metrics_table(results: List[AgentResult]):
     console.print(table)
 
 
-def run_workflow(task: str, model: str, use_mock: bool = False) -> str:
+def run_workflow(task: str, model: str = DEFAULT_MODEL, use_mock: bool = False) -> str:
     shared_context: Dict[str, str] = {}
     results: List[AgentResult] = []
 
-    agents = [
-        PlannerAgent(model=model, use_mock=use_mock),
-        ResearcherAgent(model=model, use_mock=use_mock),
-        CoderAgent(model=model, use_mock=use_mock),
-        ReviewerAgent(model=model, use_mock=use_mock),
-        ReporterAgent(model=model, use_mock=use_mock),
-    ]
-
+    model = resolve_model(model)
+    agent_types = (PlannerAgent, ResearcherAgent, CoderAgent, ReviewerAgent, ReporterAgent)
     console.print(Panel(task, title="User Task", border_style="green"))
+    console.print(f"Model: {model}" + (" (mock)" if use_mock else ""), markup=False)
 
-    for agent in agents:
-        result = agent.run(task=task, context=shared_context)
-        results.append(result)
-        shared_context[result.agent_name] = result.content
-        print_result_panel(result)
+    with nullcontext() if use_mock else OpenAI() as client:
+        for agent_type in agent_types:
+            agent = agent_type(model=model, use_mock=use_mock, client=client)
+            result = agent.run(task=task, context=shared_context)
+            results.append(result)
+            shared_context[result.agent_name] = result.content
+            print_result_panel(result)
 
     metrics = calculate_metrics(results)
     metrics_text = format_metrics(metrics)
@@ -128,8 +130,8 @@ def main():
     parser.add_argument(
         "--model",
         type=str,
-        default="gpt-4o-mini",
-        help="OpenAI model name.",
+        default=DEFAULT_MODEL,
+        help="OpenAI model for all roles (default: %(default)s).",
     )
     parser.add_argument(
         "--mock",

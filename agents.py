@@ -6,6 +6,19 @@ from typing import Dict, Optional
 from openai import OpenAI
 
 
+DEFAULT_MODEL = "gpt-6.3-astra"
+
+
+def resolve_model(model: Optional[str] = None) -> str:
+    """Keep existing launch scripts on the current Astra model."""
+    name = (model or DEFAULT_MODEL).strip()
+    if not name:
+        raise ValueError("Model name cannot be blank")
+    if name.lower() in {"6.2a", "6.3a", "gpt-6.2-astra", DEFAULT_MODEL}:
+        return DEFAULT_MODEL
+    return name
+
+
 @dataclass
 class AgentResult:
     agent_name: str
@@ -13,6 +26,7 @@ class AgentResult:
     elapsed_seconds: float
     input_chars: int
     output_chars: int
+    model: str = DEFAULT_MODEL
 
 
 class BaseAgent:
@@ -20,18 +34,19 @@ class BaseAgent:
         self,
         name: str,
         role: str,
-        model: str = "gpt-4o-mini",
-        temperature: float = 0.4,
+        model: str = DEFAULT_MODEL,
+        temperature: Optional[float] = None,
         use_mock: bool = False,
+        client: Optional[OpenAI] = None,
     ):
         self.name = name
         self.role = role
-        self.model = model
+        self.model = resolve_model(model)
         self.temperature = temperature
         self.use_mock = use_mock
 
         if not use_mock:
-            self.client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            self.client = client or OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         else:
             self.client = None
 
@@ -40,17 +55,22 @@ class BaseAgent:
         start = time.time()
         prompt = self._build_prompt(task, context)
 
+        actual_model = self.model
         if self.use_mock:
             content = self._mock_response(task, context)
         else:
+            options = {}
+            if self.temperature is not None and self.model != DEFAULT_MODEL:
+                options["temperature"] = self.temperature
             response = self.client.chat.completions.create(
                 model=self.model,
-                temperature=self.temperature,
+                **options,
                 messages=[
                     {"role": "system", "content": self.role},
                     {"role": "user", "content": prompt},
                 ],
             )
+            actual_model = response.model or self.model
             content = response.choices[0].message.content or ""
 
         elapsed = time.time() - start
@@ -61,6 +81,7 @@ class BaseAgent:
             elapsed_seconds=elapsed,
             input_chars=len(prompt),
             output_chars=len(content),
+            model=actual_model,
         )
 
     def _build_prompt(self, task: str, context: Dict[str, str]) -> str:

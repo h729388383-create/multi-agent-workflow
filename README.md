@@ -38,6 +38,10 @@ OPENAI_API_KEY=your_api_key_here
 
 注意：不要把 `.env` 上传到 GitHub。仓库里只需要保留 `.env.example`。
 
+## 模型配置
+
+五个角色共用 `agents.py` 中的 `DEFAULT_MODEL`，默认使用 `gpt-6.3-astra`。旧脚本传入 `--model gpt-6.2-astra` 或 `--model 6.2A` 时会自动升级。其他模型仍可通过 `--model` 显式指定。一次运行共用一个 API 客户端，各角色独立发送请求。报告记录 API 返回的模型名。
+
 ## 运行真实模型
 
 ```bash
